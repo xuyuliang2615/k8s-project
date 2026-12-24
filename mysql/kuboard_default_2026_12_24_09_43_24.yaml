@@ -1,0 +1,296 @@
+
+---
+kind: StatefulSet
+apiVersion: apps/v1
+metadata:
+  name: test-mysql
+  namespace: default
+  labels:
+    k8s.kuboard.cn/name: test-mysql
+    svc: test
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      k8s.kuboard.cn/name: test-mysql
+      svc: test
+  template:
+    metadata:
+      creationTimestamp: null
+      labels:
+        k8s.kuboard.cn/name: test-mysql
+        svc: test
+    spec:
+      volumes:
+        - name: conf
+          configMap:
+            name: test-mysql-conf
+            defaultMode: 420
+        - name: data
+          persistentVolumeClaim:
+            claimName: test
+        - name: init-sql
+          configMap:
+            name: init-sql
+            defaultMode: 420
+      containers:
+        - name: test-mysql
+          image: 'mysql:8.0'
+          envFrom:
+            - secretRef:
+                name: passwd
+          resources: {}
+          volumeMounts:
+            - name: conf
+              mountPath: /etc/mysql/conf.d/my.cnf
+              subPath: my.cnf
+            - name: data
+              mountPath: /var/lib/mysql
+            - name: init-sql
+              readOnly: true
+              mountPath: /docker-entrypoint-initdb.d/
+          livenessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - '-c'
+                - >-
+                  MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" mysqladmin ping -uroot
+                  -h127.0.0.1
+            initialDelaySeconds: 30
+            timeoutSeconds: 5
+            periodSeconds: 10
+            successThreshold: 1
+            failureThreshold: 3
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - '-c'
+                - >-
+                  MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" mysqladmin ping -uroot
+                  -h127.0.0.1
+            initialDelaySeconds: 30
+            timeoutSeconds: 5
+            periodSeconds: 10
+            successThreshold: 1
+            failureThreshold: 3
+          startupProbe:
+            exec:
+              command:
+                - /bin/sh
+                - '-c'
+                - >-
+                  MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" mysqladmin ping -uroot
+                  -h127.0.0.1
+            initialDelaySeconds: 20
+            timeoutSeconds: 5
+            periodSeconds: 10
+            successThreshold: 1
+            failureThreshold: 6
+          terminationMessagePath: /dev/termination-log
+          terminationMessagePolicy: File
+          imagePullPolicy: IfNotPresent
+      restartPolicy: Always
+      terminationGracePeriodSeconds: 30
+      dnsPolicy: ClusterFirst
+      nodeName: k8s-worker2
+      securityContext: {}
+      schedulerName: default-scheduler
+  serviceName: test-mysql
+  podManagementPolicy: OrderedReady
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      partition: 0
+  revisionHistoryLimit: 10
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+
+---
+kind: Service
+apiVersion: v1
+metadata:
+  name: kubernetes
+  namespace: default
+  labels:
+    component: apiserver
+    provider: kubernetes
+spec:
+  ports:
+    - name: https
+      protocol: TCP
+      port: 443
+      targetPort: 6443
+  type: ClusterIP
+  sessionAffinity: None
+  ipFamilies:
+    - IPv4
+  ipFamilyPolicy: SingleStack
+  internalTrafficPolicy: Cluster
+
+---
+kind: Service
+apiVersion: v1
+metadata:
+  name: test-mysql
+  namespace: default
+  labels:
+    k8s.kuboard.cn/name: test-mysql
+    svc: test
+spec:
+  ports:
+    - name: mysql-port
+      protocol: TCP
+      port: 3306
+      targetPort: 3306
+      nodePort: 32000
+  selector:
+    k8s.kuboard.cn/name: test-mysql
+    svc: test
+  type: NodePort
+  sessionAffinity: None
+  externalTrafficPolicy: Cluster
+  ipFamilies:
+    - IPv4
+  ipFamilyPolicy: SingleStack
+  internalTrafficPolicy: Cluster
+
+---
+kind: ConfigMap
+apiVersion: v1
+metadata:
+  name: init-sql
+  namespace: default
+data:
+  001_create_db.sql: CREATE DATABASE IF NOT EXISTS rjfl DEFAULT CHARSET utf8mb4;
+  002_create_table.sql: >-
+    CREATE DATABASE IF NOT EXISTS rjfl DEFAULT CHARSET utf8mb4 COLLATE
+    utf8mb4_0900_ai_ci;
+
+    USE rjfl;
+
+    SET NAMES utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+    drop table if exists sys_user; 
+
+    create table sys_user (
+      user_id           bigint(20)      not null auto_increment    comment '用户ID',
+      dept_id           bigint(20)      default null               comment '部门ID',
+      user_name         varchar(30)     not null                   comment '用户账号',
+      nick_name         varchar(30)     not null                   comment '用户昵称',
+      user_type         varchar(2)      default '00'               comment '用户类型（00系统用户）',
+      email             varchar(50)     default ''                 comment '用户邮箱',
+      phonenumber       varchar(11)     default ''                 comment '手机号码',
+      sex               char(1)         default '0'                comment '用户性别（0男 1女 2未知）',
+      avatar            varchar(100)    default ''                 comment '头像地址',
+      password          varchar(100)    default ''                 comment '密码',
+      status            char(1)         default '0'                comment '账号状态（0正常 1停用）',
+      del_flag          char(1)         default '0'                comment '删除标志（0代表存在 2代表删除）',
+      login_ip          varchar(128)    default ''                 comment '最后登录IP',
+      login_date        datetime                                   comment '最后登录时间',
+      create_by         varchar(64)     default ''                 comment '创建者',
+      create_time       datetime                                   comment '创建时间',
+      update_by         varchar(64)     default ''                 comment '更新者',
+      update_time       datetime                                   comment '更新时间',
+      remark            varchar(500)    default null               comment '备注',
+      primary key (user_id)
+    ) engine=innodb auto_increment=100 comment = '用户信息表';
+
+    insert into sys_user values(1,  103, 'admin', '若依', '00', 'ry@163.com',
+    '15888888888', '1', '',
+    '$2a$10$7JB720yubVSZvUI0rEqK/.VqGOZTH.ulu33dHOiBE8ByOhJIrdAu2', '0', '0',
+    '127.0.0.1', sysdate(), 'admin', sysdate(), '', null, '管理员');
+
+    insert into sys_user values(2,  105, 'ry',    '若依', '00', 'ry@qq.com', 
+    '15666666666', '1', '',
+    '$2a$10$7JB720yubVSZvUI0rEqK/.VqGOZTH.ulu33dHOiBE8ByOhJIrdAu2', '0', '0',
+    '127.0.0.1', sysdate(), 'admin', sysdate(), '', null, '测试员');
+
+---
+kind: ConfigMap
+apiVersion: v1
+metadata:
+  name: kube-root-ca.crt
+  namespace: default
+  annotations:
+    kubernetes.io/description: >-
+      Contains a CA bundle that can be used to verify the kube-apiserver when
+      using internal endpoints such as the internal service IP or
+      kubernetes.default.svc. No other usage is guaranteed across distributions
+      of Kubernetes clusters.
+data:
+  ca.crt: |
+    -----BEGIN CERTIFICATE-----
+    MIIDBTCCAe2gAwIBAgIIXQRaUb128n8wDQYJKoZIhvcNAQELBQAwFTETMBEGA1UE
+    AxMKa3ViZXJuZXRlczAeFw0yNjEwMTQwMTU1MTJaFw0zNjEwMTEwMjAwMTJaMBUx
+    EzARBgNVBAMTCmt1YmVybmV0ZXMwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEK
+    AoIBAQDHi+SZZ1WB4x/A9LwWlPKoZ1qT2HnsGJPGwf1nTyUvh/Ek9l+SfckAnbNz
+    b9CrVHGAfQk9rGsmxrLRyFlVenvpCtvfbFddaXcsSetp9isqDeiXZ1l6AYwkip4r
+    4G931DP+GfxhsLEw9VtAV86T+JmJ4CZwqUjbf9IasL/bG8zp7TRVf5/VgKhRjcK/
+    s16uy6Tia79PpHnt8CmZ3FIqKPmQXIut4ubzYfVqddnOyhvIVm4Q5FW2VaPIZJA1
+    jy2IIEOcCOB0T8NvAWLNNA5q7GursGwb3qllrgLUHXHghtfPIE0PsEso76vi2C94
+    1iHtgS3VHfaTB0t2WivfkHcsCjJdAgMBAAGjWTBXMA4GA1UdDwEB/wQEAwICpDAP
+    BgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBTMkqeoA1/4gBz/txhd2cVH3vwlSDAV
+    BgNVHREEDjAMggprdWJlcm5ldGVzMA0GCSqGSIb3DQEBCwUAA4IBAQC5QH42XfZ4
+    2wJzPQJzDtYx81L4nVGheUEJDTZLjwMTnQA/QctgPw+FKxw95HITCdRzQ2wIYZ8P
+    Gvqk53q2lJS18ZugQqPWnoXqF5aO5rtrsgJLdghXDdOKA0sWm3/67McztYNxVgD7
+    bCLQUAZepYBDGhhZp9c6LO8pIMUjTfs9vTLDUt50VRjmSyScwzzau3YMW2/xrCRo
+    sEkz53uVS2qhhPzNYBLgQ8EEgp9ptW7Hub23RokNq2JZuYvM5/PuQ155vBFPXHFV
+    4r03K00/Ud/aKc1IUgiiUe5BC+/JbwbSmTmQqNUiYOwLYu/24LcFZflKQvezOb5b
+    3sljlPlDB2+3
+    -----END CERTIFICATE-----
+
+---
+kind: ConfigMap
+apiVersion: v1
+metadata:
+  name: test-mysql-conf
+  namespace: default
+data:
+  my.cnf: |-
+    # MySQL 8.0
+    [mysqld]
+    innodb_buffer_pool_size = 1G
+    innodb_buffer_pool_instances = 4
+    performance_schema = OFF
+    max_connections = 500
+    table_open_cache = 2000
+    thread_cache_size = 8
+    innodb_flush_log_at_trx_commit = 1
+    sync_binlog = 1
+    skip-host-cache
+    skip-name-resolve
+    datadir=/var/lib/mysql
+    secure-file-priv=/var/lib/mysql-files
+    user=mysql
+    pid-file=/tmp/mysqld.pid
+    socket=/tmp/mysqld.sock
+    sql-mode = STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION
+    character-set-server=utf8mb4
+    collation-server=utf8mb4_0900_ai_ci
+    [client]
+    socket=/tmp/mysqld.sock
+    default-character-set=utf8mb4
+
+---
+kind: ConfigMap
+apiVersion: v1
+metadata:
+  name: test-mysql-password
+  namespace: default
+data:
+  MYSQL_ROOT_PASSWORD: '111111'
+
+---
+kind: Secret
+apiVersion: v1
+metadata:
+  name: passwd
+  namespace: default
+immutable: false
+data:
+  MYSQL_ROOT_PASSWORD: MTExMTEx
+type: Opaque
+
